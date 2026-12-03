@@ -20,3 +20,53 @@ jobs:
             --workdir /project \
             alpine:3.23 \
             sh -ec 'apk add --no-cache build-base gdb valgrind && sh scripts/verify-alpine.sh'
+      - name: Finish a match between two Alpine network endpoints
+        run: |
+          set -eu
+          match="$(mktemp -d)"
+          chmod 755 "$match"
+          trap 'docker rm -f dots-host >/dev/null 2>&1 || true; docker network rm dots-check >/dev/null 2>&1 || true; rm -rf "$match"' EXIT
+
+          # Draw the horizontal edges first. On each vertical row the first
+          # move passes the turn, then every remaining edge claims one box.
+          awk -v folder="$match" 'BEGIN {
+            turn = 0
+            for (row = 1; row <= 5; row++)
+              for (col = 1; col <= 5; col++) {
+                print "h", row, col > (folder "/" turn ".moves")
+                turn = 1 - turn
+              }
+            for (row = 1; row <= 4; row++)
+              for (col = 1; col <= 6; col++) {
+                print "v", row, col > (folder "/" turn ".moves")
+                if (col == 1) turn = 1 - turn
+              }
+          }'
+
+          docker network create --internal dots-check >/dev/null
+          docker run --detach --name dots-host --network dots-check \
+            --volume "${{ github.workspace }}:/project:ro" \
+            --volume "$match:/match:ro" alpine:3.23 \
+            sh -ec 'timeout 20 /project/dots-and-boxes --host 4242 < /match/0.moves'
+          for attempt in $(seq 1 20); do
+            if docker logs dots-host 2>&1 | grep -q "Hosting on TCP port 4242"; then
+              break
+            fi
+            sleep 0.25
+          done
+          docker logs dots-host 2>&1 | grep -F "Hosting on TCP port 4242"
+
+          docker run --rm --network dots-check \
+            --volume "${{ github.workspace }}:/project:ro" \
+            --volume "$match:/match:ro" alpine:3.23 \
+            sh -ec 'timeout 15 /project/dots-and-boxes --join dots-host 4242 < /match/1.moves' \
+            > "$match/join.log"
+          test "$(docker wait dots-host)" = 0
+          docker logs dots-host > "$match/host.log"
+          for player in host join; do
+            printf '%s: ' "$player"
+            grep -F "Final score | A: 10  B: 10" "$match/$player.log"
+            grep -Fx "Tie game!" "$match/$player.log"
+            grep -E '^ [1-5]   [+]|^     [|]' "$match/$player.log" | tail -n 9 > "$match/$player.board"
+          done
+          cmp "$match/host.board" "$match/join.board"
