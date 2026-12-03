@@ -1,63 +1,86 @@
-#include "board.h"
-#include <ctype.h>
+#include "game.h"
+#include "net.h"
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
-int main(void)
+static int network_game(const char *host, const char *port)
 {
-    Board board = {0};
-    int scores[2] = {0};
-    int turn = 0;
+    if (!net_valid_port(port)) {
+        fputs("Enter a TCP port between 1 and 65535.\n", stderr);
+        return 2;
+    }
+
+    // A peer may close the connection immediately before a send.
+    signal(SIGPIPE, SIG_IGN);
+    int peer = host ? net_join(host, port) : net_host(port);
+    if (peer < 0)
+        return 1;
+
+    int result = game_run(NETWORK_GAME, peer, host ? 1 : 0);
+    close(peer);
+    return result;
+}
+
+static int menu(void)
+{
     char line[128];
-
-    puts("Dots and Boxes");
-    puts("Enter h row col to draw right or v row col to draw down.");
-    puts("Use the edge's starting dot. Example: h 1 1. Type q to quit.");
-
-    board_print(&board);
-    while (scores[0] + scores[1] < ROWS * COLS) {
-        char player = (char)('A' + turn);
-        printf("A: %d  B: %d | Player %c > ", scores[0], scores[1], player);
+    for (;;) {
+        puts("\nDots and Boxes");
+        puts("1. Local two-player");
+        puts("2. Play the hard bot");
+        puts("3. Host a LAN game (port " DEFAULT_PORT ")");
+        puts("4. Join a LAN game");
+        puts("q. Quit");
+        fputs("> ", stdout);
         fflush(stdout);
         if (!fgets(line, sizeof line, stdin))
             return ferror(stdin) ? 1 : 0;
 
-        if (!strchr(line, '\n') && !feof(stdin)) {
-            int next;
-            do {
-                next = getchar();
-            } while (next != '\n' && next != EOF);
-            puts("Input is too long. Try again.");
-            continue;
+        char choice, extra;
+        if (sscanf(line, " %c %c", &choice, &extra) == 1) {
+            switch (choice) {
+            case '1': return game_run(LOCAL_GAME, -1, 0);
+            case '2': return game_run(BOT_GAME, -1, 0);
+            case '3': return network_game(NULL, DEFAULT_PORT);
+            case '4': {
+                char host[128];
+                fputs("Host IPv4 address or hostname > ", stdout);
+                fflush(stdout);
+                if (!fgets(line, sizeof line, stdin))
+                    return ferror(stdin) ? 1 : 0;
+                if (sscanf(line, " %127s %c", host, &extra) == 1)
+                    return network_game(host, DEFAULT_PORT);
+                puts("Enter one IPv4 address or hostname.");
+                break;
+            }
+            case 'q':
+            case 'Q': return 0;
+            default: puts("Choose one of the options shown.");
+            }
+        } else {
+            puts("Choose one of the options shown.");
         }
-
-        char direction, row, col, extra;
-        int fields = sscanf(line, " %c %c %c %c", &direction, &row, &col, &extra);
-        if (fields == 1 && tolower((unsigned char)direction) == 'q')
-            return 0;
-
-        if (fields != 3 || row < '1' || row > '9' || col < '1' || col > '9') {
-            puts("Enter a move like h 1 1.");
-            continue;
-        }
-
-        int claimed = board_play(&board, (char)tolower((unsigned char)direction),
-                                 row - '0', col - '0', player);
-        if (claimed < 0) {
-            puts("That edge is outside the board or already drawn. Try again.");
-            continue;
-        }
-
-        scores[turn] += claimed;
-        if (claimed == 0)
-            turn = 1 - turn;
-        board_print(&board);
     }
+}
 
-    printf("Final score | A: %d  B: %d\n", scores[0], scores[1]);
-    if (scores[0] == scores[1])
-        puts("Tie game!");
-    else
-        printf("Player %c wins!\n", scores[0] > scores[1] ? 'A' : 'B');
-    return 0;
+int main(int argc, char **argv)
+{
+    // Keep the descriptor's state consistent with poll() during network play.
+    setvbuf(stdin, NULL, _IONBF, 0);
+    if (argc == 1)
+        return menu();
+    if (argc == 2 && strcmp(argv[1], "--local") == 0)
+        return game_run(LOCAL_GAME, -1, 0);
+    if (argc == 2 && strcmp(argv[1], "--bot") == 0)
+        return game_run(BOT_GAME, -1, 0);
+    if ((argc == 2 || argc == 3) && strcmp(argv[1], "--host") == 0)
+        return network_game(NULL, argc == 3 ? argv[2] : DEFAULT_PORT);
+    if ((argc == 3 || argc == 4) && strcmp(argv[1], "--join") == 0)
+        return network_game(argv[2], argc == 4 ? argv[3] : DEFAULT_PORT);
+
+    fprintf(stderr, "Usage: %s [--local | --bot | --host [PORT] | --join HOST [PORT]]\n",
+            argv[0]);
+    return 2;
 }

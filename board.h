@@ -6,6 +6,12 @@
 enum { ROWS = 4, COLS = 5 };
 
 typedef struct {
+    char direction;
+    int row;
+    int col;
+} Move;
+
+typedef struct {
     bool horizontal[ROWS + 1][COLS];
     bool vertical[ROWS][COLS + 1];
     char owner[ROWS][COLS];
