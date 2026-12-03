@@ -106,21 +106,21 @@ static int list_candidates(const SearchBoard *board, uint64_t drawn,
 
 static int evaluate(const SearchBoard *board, uint64_t drawn)
 {
-    int available = 0;
-    // At the depth limit, estimate how many boxes the current player can
-    // take in sequence before being forced to hand the turn over.
+    uint64_t initial = drawn;
+    // Follow the available captures until the turn would pass.
     for (int box = 0; box < BOX_COUNT; box++) {
         uint64_t missing = board->boxes[box] & ~drawn;
         if (!missing || (missing & (missing - 1)) != 0)
             continue;
         drawn |= missing;
-        available++;
-        // The same edge can close a second box immediately.
-        for (int other = 0; other < BOX_COUNT; other++) {
-            if (other != box && (board->boxes[other] & ~(drawn ^ missing)) == missing)
-                available++;
-        }
         box = -1;
+    }
+
+    int available = 0;
+    for (int box = 0; box < BOX_COUNT; box++) {
+        uint64_t sides = board->boxes[box];
+        if ((sides & ~initial) && !(sides & ~drawn))
+            available++;
     }
     return available * (SCORE_UNIT - 1);
 }
