@@ -1,0 +1,22 @@
+name: Alpine verification
+
+on:
+  push:
+    branches: [sprint-2-3-alpine-check]
+
+permissions:
+  contents: read
+
+jobs:
+  alpine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run debugger and TCP checks on Alpine
+        run: |
+          docker run --rm \
+            --volume "${{ github.workspace }}:/project" \
+            --workdir /project \
+            alpine:3.23 \
+            sh -ec 'apk add --no-cache build-base gdb valgrind && sh scripts/verify-alpine.sh'
